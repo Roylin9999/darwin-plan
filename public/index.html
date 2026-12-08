@@ -79,7 +79,9 @@ h1,h2,h3{margin:0;text-wrap:balance;line-height:1.25}
 .biz-speed{display:flex;gap:6px}
 .biz-speed button,.biz-full{border:2.5px solid var(--ink);border-radius:999px;background:#fff;font-weight:700;font-size:13px;padding:4px 12px}
 .biz-speed button[aria-pressed=true]{background:var(--orange-soft)}
-.biz-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px}
+/* 影片清單：電腦一排六部（上面一部大畫面、下面六部直接點）；手機一排三部 */
+.biz-list{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+@media (min-width:820px){.biz-list{grid-template-columns:repeat(6,1fr)}}
 .biz-item{border:2.5px solid var(--ink);border-radius:16px;background:#fff;padding:0;overflow:hidden;text-align:left;font:inherit;color:var(--ink)}
 .biz-item img{width:100%;aspect-ratio:16/9;object-fit:cover;display:block;border-bottom:2.5px solid var(--ink)}
 .biz-item span{display:block;padding:8px 10px 10px;font-weight:700;font-size:14px;line-height:1.35}
