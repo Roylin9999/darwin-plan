@@ -550,7 +550,7 @@ body[data-tab="biz"] .hero,body[data-tab="biz"] .glance{display:none}
       <div class="sec-head"><h2>商機</h2><span class="eyebrow">Ygrek 的六支基本功影片</span></div>
       <div class="biz-player"><video id="bizVid" controls playsinline preload="metadata" x-webkit-airplay="deny" disableremoteplayback></video></div>
       <div class="biz-now"><b id="bizTitle"></b>
-        <span class="biz-speed" role="group" aria-label="播放速度"><button data-sp="0.9">0.9×</button><button data-sp="1" aria-pressed="true">1×</button><button data-sp="1.1">1.1×</button><button class="biz-full" id="bizFull">⛶ 全螢幕</button></span>
+        <span class="biz-speed" role="group" aria-label="播放速度"><button data-sp="0.9">0.9×</button><button data-sp="1" aria-pressed="true">1×</button><button data-sp="1.1">1.1×</button><button class="biz-full" id="bizFull">⛶ 全螢幕</button><button class="biz-full" id="bizShare">🔗 分享這支</button></span>
       </div>
     </section>
     <section class="card" aria-label="影片清單">
@@ -1933,6 +1933,13 @@ function bizPlay(i, auto){
 function bizInit(){
   if (bizCur !== null) return;
   $('bizList').innerHTML = BIZ_VIDEOS.map((x,i) => `<button class="biz-item" data-i="${i}"><img src="v/${x.id}.jpg" alt="" loading="lazy"><span>${i+1}. ${x.title}<small>${x.sub}</small></span></button>`).join('');
+  /* 分享這支：只給這一支影片的連結（/w/代號），對方看不到名單和其他影片 */
+  $('bizShare').addEventListener('click', async () => {
+    if (bizCur == null) return;
+    const x = BIZ_VIDEOS[bizCur], url = location.origin + '/w/' + x.id, b = $('bizShare');
+    if (navigator.share){ try { await navigator.share({title: x.title, text: x.title + '｜' + x.sub, url}); return; } catch(e){ if (e.name === 'AbortError') return; } }
+    copyText(url); b.textContent = '✅ 連結已複製'; setTimeout(() => b.textContent = '🔗 分享這支', 2500);
+  });
   $('bizList').addEventListener('click', e => { const b = e.target.closest('.biz-item'); if (!b) return; bizPlay(+b.dataset.i, true); $('bizVid').scrollIntoView({behavior:'smooth', block:'center'}); });
   document.querySelectorAll('[data-sp]').forEach(b => b.addEventListener('click', () => {
     bizSpeed = +b.dataset.sp; $('bizVid').playbackRate = bizSpeed;
