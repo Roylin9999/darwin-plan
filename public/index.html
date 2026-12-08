@@ -411,6 +411,7 @@ a.addbtn{text-decoration:none;display:inline-block}
 .notePlan .acts button{border:2.5px solid var(--ink);border-radius:999px;font:inherit;font-weight:700;padding:5px 14px;cursor:pointer;background:#fff}
 .notePlan .acts .go{background:var(--green);color:#fff;box-shadow:0 3px 0 var(--ink)}
 body.view #noteAi,body.view #notePlan,body.view #fuToday .ok{display:none}
+body[data-tab="biz"] .hero,body[data-tab="biz"] .glance{display:none}
 </style>
 </head>
 <body>
@@ -1944,6 +1945,7 @@ function bizInit(){
 const TABS = ['day','week','list','goal','line','biz'];
 function setTab(t){
   if (!TABS.includes(t)) t = 'day';
+  document.body.dataset.tab = t;   /* 商機頁不顯示上面的總進度和三個圓圈 */
   document.querySelectorAll('[data-page]').forEach(p => p.hidden = p.dataset.page !== t);
   document.querySelectorAll('.tab').forEach(b => b.dataset.go===t ? b.setAttribute('aria-current','page') : b.removeAttribute('aria-current'));
   document.querySelectorAll('.g').forEach(b => b.classList.toggle('cur', b.dataset.go===t));
