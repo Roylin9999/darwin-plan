@@ -1914,6 +1914,7 @@ $('pMerge').addEventListener('click', () => { if (VIEW || pEdit < 0) return;
 
 
 /* ===== 商機：基本功影片（檔案放在 public/v/）===== */
+const SHARE_ORIGIN = 'https://darwin-plan.wellstoryhall.com';   // ← 分享連結一律用這個網址（不管從哪個網址打開網站）
 const BIZ_VIDEOS = [   // ← 要調整順序或標題，改這裡
   {id:'tour',     title:'網站導覽',           sub:'美安台灣購物網逛一遍'},
   {id:'wuying',   title:'五贏平台',           sub:'五種角色都得到好處'},
@@ -1936,7 +1937,7 @@ function bizInit(){
   /* 分享這支：只給這一支影片的連結（/w/代號），對方看不到名單和其他影片 */
   $('bizShare').addEventListener('click', async () => {
     if (bizCur == null) return;
-    const x = BIZ_VIDEOS[bizCur], url = location.origin + '/w/' + x.id, b = $('bizShare');
+    const x = BIZ_VIDEOS[bizCur], url = SHARE_ORIGIN + '/w/' + x.id, b = $('bizShare');
     if (navigator.share){ try { await navigator.share({title: x.title, text: x.title + '｜' + x.sub, url}); return; } catch(e){ if (e.name === 'AbortError') return; } }
     copyText(url); b.textContent = '✅ 連結已複製'; setTimeout(() => b.textContent = '🔗 分享這支', 2500);
   });
