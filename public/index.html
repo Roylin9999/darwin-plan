@@ -369,6 +369,7 @@ body.view #tasks .tt{border-bottom-color:transparent}
 .airow{display:flex;align-items:center;gap:10px;margin-top:8px;flex-wrap:wrap}
 .airow button{border:2.5px solid var(--ink);border-radius:999px;background:var(--green);color:#fff;font:inherit;font-weight:700;padding:6px 16px;cursor:pointer;box-shadow:0 3px 0 var(--ink)}
 .airow button:disabled{opacity:.6}
+.hwwait{margin:0 0 8px;font-size:14px;font-weight:700;color:var(--ink-soft);background:var(--orange-soft);border-radius:12px;padding:8px 12px}
 /* 和達爾文聊名單 */
 .chatbox{background:#FFFDF4;border:3px solid var(--ink);border-radius:18px;padding:10px 12px;margin-top:14px}
 .chat-head{display:flex;align-items:center;gap:8px}
@@ -913,12 +914,19 @@ const weekOf = d => WEEKS.find(w => d >= w.s && d <= w.e);
 
 /* ===== LEVEL UP 每週作業：每週三上完課，教練布達的作業自動加進那一週的週目標行動 =====
    作業來源＝LEVEL UP 學習站（後端 /api/levelup 去讀），存在 S.hw，手機電腦同步 */
-const HW_MARK = '📚 ';   // ← 作業在週目標裡前面加的記號
+const HW_WEEKS = 11;   // ← 第 1～11 週的週目標＝LEVEL UP 每週作業；之後的週次照原本設定（營養挑戰獎收尾）
 function applyHw(){
-  WEEKS.forEach(w => { w.acts = w.base.slice(); });
+  WEEKS.forEach(w => { w.acts = w.base.slice(); w.key = w.n; w.hwWait = null; });
+  const got = {};
   Object.entries(S.hw || {}).forEach(([d, tasks]) => {
-    const w = weekOf(new Date(d + 'T00:00')); if (!w || !Array.isArray(tasks)) return;
-    tasks.forEach(t => { const a = HW_MARK + (Array.isArray(t) ? t[0] : t); if (!w.acts.includes(a)) w.acts.push(a); });
+    const w = weekOf(new Date(d + 'T00:00')); if (!w || w.n > HW_WEEKS || !Array.isArray(tasks) || !tasks.length) return;
+    (got[w.n] = got[w.n] || []).push(...tasks.map(t => Array.isArray(t) ? t[0] : t));
+  });
+  WEEKS.forEach(w => {
+    if (w.n > HW_WEEKS) return;
+    w.key = 'L' + w.n;            /* 勾選紀錄另外存，不會跟原本的週目標混在一起 */
+    w.acts = got[w.n] ? [...new Set(got[w.n])] : [];
+    if (!got[w.n]) w.hwWait = w.days.find(d => d.getDay() === WEEK_START_DAY) || w.s;   /* 還沒布達：顯示哪天上課後更新 */
   });
 }
 async function loadHw(){
@@ -948,7 +956,7 @@ const save = () => {
   if (VIEW) return;
   S.updated = Date.now();
   S.meta = {name: CONFIG.name, start: key(START), deadline: key(MAIN_END),
-    weeks: WEEKS.map(w => ({n:w.n, s:key(w.s), e:key(w.e), phase:w.phase, target:w.bv, acts:w.acts}))};
+    weeks: WEEKS.map(w => ({n:w.n, k:w.key, s:key(w.s), e:key(w.e), phase:w.phase, target:w.bv, acts:w.acts}))};
   try { localStorage.setItem(STORE_KEY, JSON.stringify(S)); } catch(e){}
   cloudPush();
 };
@@ -1201,7 +1209,7 @@ const weekCounts = w => (CONFIG.weekCount || []).map(c => {
   return {...c, got};
 });
 const weekPct = w => {
-  const a = S.weeks[w.n] || [];
+  const a = S.weeks[w.key] || [];
   let done = w.acts.filter((_,i)=>a[i]).length, all = w.acts.length;
   weekCounts(w).forEach(c => { all++; if (c.got >= c.n) done++; });
   w.days.forEach(d => { const t = peek(d).tasks; all += t.length; done += t.filter(x=>x.d).length; });
@@ -1311,8 +1319,8 @@ function render(){
   $('weekTitle').textContent = `第 ${selWeek.n} 週　${md(selWeek.s)} – ${md(selWeek.e)}`;
   $('weekRange').textContent = `第 ${selWeek.n} 週　${md(selWeek.s)} – ${md(selWeek.e)}`;
   $('weekBv').textContent = selWeek.bv;
-  const wa = S.weeks[selWeek.n] || [];
-  $('weekActions').innerHTML = selWeek.acts.map((a,i) =>
+  const wa = S.weeks[selWeek.key] || [];
+  $('weekActions').innerHTML = (selWeek.hwWait ? `<p class="hwwait">📢 LEVEL UP 這週的作業，${md(selWeek.hwWait)}（三）上完課會自動更新到這裡</p>` : '') + selWeek.acts.map((a,i) =>
     `<div class="chk ${wa[i]?'on':''}"><button class="box ${wa[i]?'on':''}" data-a="${i}" role="checkbox" aria-checked="${!!wa[i]}" aria-label="${esc(a)}">${PAW}</button><span class="txt">${esc(a)}</span></div>`).join('')
     + weekCounts(selWeek).map(c => { const ok = c.got >= c.n;
       return `<div class="chk wcount ${ok?'on':''}"><span class="box ${ok?'on':''}" aria-hidden="true">${PAW}</span><span class="txt">本週${esc(c.label)} ${c.n} 次　<b class="num">${c.got} / ${c.n}</b><small>從名單自動計算：${esc(c.types.join('、'))}</small></span></div>`; }).join('');
@@ -1370,7 +1378,7 @@ document.addEventListener('click', e => {
   if (VIEW && !ds.w && !ds.d) return;
   if (ds.c){ const i = +ds.i, v = S.cond[ds.c]||0; S.cond[ds.c] = (v === i+1) ? i : i+1; }
   else if (ds.w){ selWeek = WEEKS[ds.w-1]; selDay = (TODAY>=selWeek.s && TODAY<=selWeek.e) ? TODAY : selWeek.s; }
-  else if (ds.a){ const a = S.weeks[selWeek.n] || (S.weeks[selWeek.n]=[]); a[ds.a] = !a[ds.a]; }
+  else if (ds.a){ const a = S.weeks[selWeek.key] || (S.weeks[selWeek.key]=[]); a[ds.a] = !a[ds.a]; }
   else if (ds.d){ selDay = selWeek.days.find(d => key(d)===ds.d); }
   else if (ds.t){ const t = dayRec(selDay).tasks[ds.t]; t.d = !t.d; if (t.d && +selDay===+TODAY){ save(); render(); darwin('taskDone',{task:t.t}); return; } }
   else if (ds.x){ dayRec(selDay).tasks.splice(ds.x,1); }
@@ -1481,7 +1489,7 @@ $('lineWhere').addEventListener('change', e => { if (VIEW) return; S.line.where 
 /* ---------- 達爾文 AI 回應 ---------- */
 const pick = a => a[Math.floor(Math.random()*a.length)];
 function snapshot(){
-  const w = weekOf(TODAY), r = peek(TODAY), wa = S.weeks[w.n] || [];
+  const w = weekOf(TODAY), r = peek(TODAY), wa = S.weeks[w.key] || [];
   return { name: CONFIG.name, day: Math.round((TODAY-START)/DAY)+1, week: w.n, phase: w.phase,
     daysLeft: Math.max(0, Math.round((MAIN_END-TODAY)/DAY)), leftBV: +S.lu.left||0, totalPct: +$('totalPct').textContent,
     weekPct: Math.round(weekPct(w)*100), bv: bvTotal(), bvTarget: CONFIG.bvTarget,

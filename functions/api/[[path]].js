@@ -94,7 +94,7 @@ function buildMessage(S, kind, env) {
   if (kind === 'week' && w) {
     let all = 0, ok = 0;
     for (const k of Object.keys(S.days || {})) if (k >= w.s && k <= w.e) { const t = S.days[k].tasks || []; all += t.length; ok += t.filter(x => x.d).length; }
-    const flags = (S.weeks && S.weeks[w.n]) || [], actsLeft = (w.acts || []).filter((_, i) => !flags[i]);
+    const flags = (S.weeks && S.weeks[w.k != null ? w.k : w.n]) || [], actsLeft = (w.acts || []).filter((_, i) => !flags[i]);
     const next = weeks.find(x => x.n === w.n + 1);
     return `🐾 ${name}，這週辛苦了，達爾文陪你回顧\n這週完成了 ${ok} / ${all} 件每日任務，每一件都是你走出來的！\n` +
       (actsLeft.length ? `下週可以再試試這幾件：\n${actsLeft.map(a => '・' + a).join('\n')}` : '本週重點全部完成，太厲害了！') +
