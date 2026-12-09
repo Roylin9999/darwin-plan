@@ -317,6 +317,39 @@ async function aiChat(request, env) {
   } catch (e) { return json({ error: e.name === 'TimeoutError' ? '達爾文想太久了，再問一次看看' : e.message }); }
 }
 
+/* ---------- LEVEL UP 學習站的每週作業（給週目標自動加行動用）----------
+   讀學習站網頁裡的 WEEKS 清單，挑出每週的日期和 tasks。網址可用環境變數 LEVELUP_URL 改 */
+const LEVELUP_URL = 'https://levelup.wellstoryhall.com/';   // ← 學習站網址
+function grabArray(src, from) {   // 從 from 位置的「[」開始，取出成對括號裡的內容（會跳過字串）
+  let depth = 0, inStr = false, q = '';
+  for (let i = from; i < src.length; i++) {
+    const c = src[i];
+    if (inStr) { if (c === '\\') i++; else if (c === q) inStr = false; continue; }
+    if (c === '"' || c === "'") { inStr = true; q = c; continue; }
+    if (c === '[') depth++;
+    else if (c === ']' && --depth === 0) return src.slice(from, i + 1);
+  }
+  return null;
+}
+async function levelupHomework(env) {
+  const r = await fetch(env.LEVELUP_URL || LEVELUP_URL, { cf: { cacheTtl: 900 } });
+  if (!r.ok) throw new Error('學習站 ' + r.status);
+  let html = await r.text();
+  const a = html.indexOf('const WEEKS = ['); if (a < 0) return [];
+  const b = html.indexOf('const WEEKS_EN', a);
+  html = html.slice(a, b > 0 ? b : undefined);
+  const out = [], re = /date:\s*"(\d{4}-\d{2}-\d{2})"/g, hits = [];
+  let m; while ((m = re.exec(html))) hits.push({ date: m[1], at: m.index });
+  hits.forEach((h, k) => {
+    const seg = html.slice(h.at, k + 1 < hits.length ? hits[k + 1].at : undefined);
+    const lab = seg.match(/label:\s*"([^"]*)"/), t = seg.search(/tasks:\s*\[/);
+    let tasks = [];
+    if (t >= 0) { try { tasks = JSON.parse(grabArray(seg, seg.indexOf('[', t)) || '[]'); } catch (_) { tasks = []; } }
+    out.push({ date: h.date, label: lab ? lab[1] : '', tasks });
+  });
+  return out;
+}
+
 const EVENT_LABEL = { taskDone: '剛完成一件任務', taskAdd: '剛新增一件任務', bv: '剛登記今天新增的 BV', advice: '想要今天的建議', person: '剛在名單新增或更新一位聯絡人' };
 async function aiReply(request, env) {
   if (!env.MINIMAX_API_KEY) return json({ reply: null });
@@ -401,7 +434,7 @@ export async function runCron(env) {
   if (await kvGet(env, mark)) return { sent: 0, reason: 'already sent' };
   // 發到哪裡：private＝私訊主人；group＝啦啦隊群組並標記主人；both＝兩邊都發。沒有啦啦隊群組時一律私訊
   const group = await kvGet(env, 'cheer_group'), where = group ? (L.where || 'private') : 'private';
-  const build = e => { const t = [buildMessage(S, kind, e)]; if (kind === 'pm' && now.weekday === 0 && L.wk) t.push(buildMessage(S, 'week', e)); return t; };
+  const build = e => { const t = [buildMessage(S, kind, e)]; if (kind === 'pm' && now.weekday === 2 && L.wk) t.push(buildMessage(S, 'week', e)); return t; };
   const texts = build(env);
   await kvSet(env, mark, '1');
   const quota = await quotaInfo(env), result = {};
@@ -465,6 +498,9 @@ export async function onRequest({ request, env, params, waitUntil }) {
       const k = new URL(request.url).searchParams.get('key');
       if (!env.CRON_KEY || k !== env.CRON_KEY) return json({ error: 'key' }, 401);
       return json(await runCron(env));
+    }
+    if (path === 'levelup' && method === 'GET') {   // 公開：學習站本來就是公開網頁
+      try { return json({ weeks: await levelupHomework(env) }); } catch (e) { return json({ error: e.message, weeks: [] }); }
     }
     if (path === 'view' && method === 'GET') {        // 檢視模式：全部內容都看得到，但這個網址只能讀、不能寫
       const st = await loadState(env);

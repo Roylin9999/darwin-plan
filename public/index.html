@@ -898,15 +898,38 @@ const WD = ['日','一','二','三','四','五','六'];
 const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const clamp01 = x => Math.max(0, Math.min(1, x));
 
+/* 週次跟 LEVEL UP 課程一樣：每週三開始、週二結算（第 1 週從計劃開始日一路到滿 7 天後的週二） */
+const WEEK_START_DAY = 3;   // ← 每週從星期幾開始（0＝週日、1＝週一 … 3＝週三）
+const W1_END = (x => add(x, ((WEEK_START_DAY + 6) % 7 - x.getDay() + 7) % 7))(add(START, 6));   // 第 1 週至少滿 7 天，結束在下一個週二
 const WEEKS = CONFIG.actions.map((acts,i) => {
-  const s = add(START, i*7), e = i === CONFIG.actions.length-1 ? END : add(s, 6);
+  const s = i === 0 ? START : add(W1_END, 1 + (i-1)*7), e = i === CONFIG.actions.length-1 ? END : (i === 0 ? W1_END : add(s, 6));
   const days = []; for (let d = s; d <= e; d = add(d,1)) days.push(d);
   const pi = CONFIG.phases.findIndex(p => i+1>=p[0] && i+1<=p[1]);
-  return {n:i+1, s, e, days, acts, bv:CONFIG.weekTarget[i], pi, phase:CONFIG.phases[pi][2]};
+  return {n:i+1, s, e, days, acts, base:acts.slice(), bv:CONFIG.weekTarget[i], pi, phase:CONFIG.phases[pi][2]};
 });
 let now = new Date(); now = new Date(now.getFullYear(), now.getMonth(), now.getDate());
 const TODAY = now < START ? START : now > END ? END : now;
 const weekOf = d => WEEKS.find(w => d >= w.s && d <= w.e);
+
+/* ===== LEVEL UP 每週作業：每週三上完課，教練布達的作業自動加進那一週的週目標行動 =====
+   作業來源＝LEVEL UP 學習站（後端 /api/levelup 去讀），存在 S.hw，手機電腦同步 */
+const HW_MARK = '📚 ';   // ← 作業在週目標裡前面加的記號
+function applyHw(){
+  WEEKS.forEach(w => { w.acts = w.base.slice(); });
+  Object.entries(S.hw || {}).forEach(([d, tasks]) => {
+    const w = weekOf(new Date(d + 'T00:00')); if (!w || !Array.isArray(tasks)) return;
+    tasks.forEach(t => { const a = HW_MARK + (Array.isArray(t) ? t[0] : t); if (!w.acts.includes(a)) w.acts.push(a); });
+  });
+}
+async function loadHw(){
+  try {
+    const j = await (await fetch('api/levelup')).json();
+    if (!j || !Array.isArray(j.weeks)) return;
+    const hw = {}; j.weeks.forEach(x => { if (x.date && x.tasks && x.tasks.length) hw[x.date] = x.tasks.map(t => Array.isArray(t) ? t[0] : t); });
+    if (JSON.stringify(hw) === JSON.stringify(S.hw || {})) return;
+    S.hw = hw; applyHw(); if (!VIEW) save(); render();
+  } catch(e){}
+}
 
 function seed(){
   let people = [];
@@ -918,6 +941,7 @@ try { S = JSON.parse(localStorage.getItem(STORE_KEY)); } catch(e){}
 if (!S || !S.days) S = seed();
 if (!S.people) S.people = [];
 if (!S.lu) S.lu = {left:CONFIG.main.leftStart};
+applyHw();
 /* 存檔：先存在這台裝置，連上雲端時再同步。meta 是給 LINE 提醒用的計劃摘要 */
 let VIEW = false;   // 檢視模式：只能看，不能改，也絕不存檔或同步
 const save = () => {
@@ -958,9 +982,9 @@ async function cloudPull(){
   if (j.data && (j.updated||0) > (S.updated||0)){
     S = j.data; if (!S.people) S.people = []; if (!S.lu) S.lu = {left:CONFIG.main.leftStart}; if (!S.line) S.line = {on:true, am:'08:00', pm:'21:00', wk:true};
     try { localStorage.setItem(STORE_KEY, JSON.stringify(S)); } catch(e){}
-    warmDays(); render(); darwin('hello'); darwin('listHello', {}, 'List');
+    applyHw(); warmDays(); render(); darwin('hello'); darwin('listHello', {}, 'List');
   } else if (S.updated) cloudPush();
-  document.getElementById('codeBg').hidden = true; QOK = true; cloudUI(); showQuota(); loadQuiz(true); return true;
+  document.getElementById('codeBg').hidden = true; QOK = true; cloudUI(); showQuota(); loadQuiz(true); loadHw(); return true;
 }
 const viewPref = v => { try { if (v === true) localStorage.setItem('darwin-view', '1'); else if (v === false) localStorage.removeItem('darwin-view'); return localStorage.getItem('darwin-view') === '1'; } catch(e){ return false; } };
 async function enterView(){
@@ -972,7 +996,7 @@ async function enterView(){
   document.querySelectorAll('#tasks textarea, #dayBv, #dayNote, #luLeft').forEach(x => x.readOnly = true);
   $('dayNote').placeholder = '主人今天還沒寫小筆記';
   ['lineWhere','lineAm','linePm'].forEach(id => $(id).disabled = true);
-  warmDays(); render(); darwin('hello');
+  applyHw(); warmDays(); render(); darwin('hello');
   $('footNote').textContent = '檢視模式：看到的是主人最新的進度。';
 }
 async function cloudInit(){
