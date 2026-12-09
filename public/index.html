@@ -1004,7 +1004,7 @@ async function enterView(){
   document.querySelectorAll('#tasks textarea, #dayBv, #dayNote, #luLeft').forEach(x => x.readOnly = true);
   $('dayNote').placeholder = '主人今天還沒寫小筆記';
   ['lineWhere','lineAm','linePm'].forEach(id => $(id).disabled = true);
-  applyHw(); warmDays(); render(); darwin('hello');
+  applyHw(); warmDays(); render(); darwin('hello'); loadHw();   /* 檢視模式也直接讀 LEVEL UP 作業（只顯示、不存檔） */
   $('footNote').textContent = '檢視模式：看到的是主人最新的進度。';
 }
 async function cloudInit(){
