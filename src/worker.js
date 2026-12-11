@@ -13,6 +13,11 @@ export default {
     if (url.pathname.startsWith('/api/')) {
       return onRequest({ request, env, params: { path: url.pathname.slice(5).split('/').filter(Boolean) }, waitUntil: p => ctx.waitUntil(p) });
     }
+    // 小工具程式（給手機複製）：一定要標明 UTF-8，不然中文會變亂碼
+    if (url.pathname === '/widget.txt') {
+      const r = await env.ASSETS.fetch(request);
+      return new Response(r.body, { status: r.status, headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-cache' } });
+    }
     // 單支影片分享頁：/w/mpcp 這種網址
     const w = url.pathname.match(/^\/w\/([a-z0-9_-]+)\/?$/i);
     if (w) return watchPage(w[1], url.origin);
