@@ -41,6 +41,23 @@ async function kvSet(env, k, v) {
   await env.DB.prepare('INSERT INTO kv (k, v, updated) VALUES (?, ?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v, updated = excluded.updated')
     .bind(k, v, Date.now()).run();
 }
+/* ---------- 雲端備份：每次存檔前留舊版（每小時一份，最多 BAK_KEEP 份），可以從網站還原 ---------- */
+const BAK_KEEP = 120;   // ← 留幾份（每小時一份 ≈ 5 天；同一小時只留最早那份）
+async function backupState(env) {
+  const old = await kvGet(env, 'state'); if (!old) return;
+  const t = new Date(Date.now() + 8 * 3600e3).toISOString();
+  const k = 'bak:' + t.slice(0, 13).replace('T', ' ');   // bak:2026-12-11 08
+  await env.DB.prepare('INSERT OR IGNORE INTO kv (k, v, updated) VALUES (?, ?, ?)').bind(k, old, Date.now()).run();
+  await env.DB.prepare("DELETE FROM kv WHERE k LIKE 'bak:%' AND k NOT IN (SELECT k FROM kv WHERE k LIKE 'bak:%' ORDER BY k DESC LIMIT ?)").bind(BAK_KEEP).run();
+}
+function stateSummary(raw) {   // 備份清單上顯示：勾了幾個任務、名單幾位
+  try {
+    const d = JSON.parse(raw).data || {};
+    const done = Object.values(d.days || {}).reduce((n, r) => n + ((r && r.tasks) || []).filter(t => t.d).length, 0);
+    const wk = Object.values(d.weeks || {}).reduce((n, a) => n + (Array.isArray(a) ? a.filter(Boolean).length : 0), 0);
+    return { done, wk, people: (d.people || []).length };
+  } catch (_) { return {}; }
+}
 async function loadState(env) {
   const raw = await kvGet(env, 'state');
   return raw ? JSON.parse(raw) : null;          // { data, updated }
@@ -509,11 +526,25 @@ export async function onRequest({ request, env, params, waitUntil }) {
     if (!env.ACCESS_CODE || request.headers.get('x-code') !== env.ACCESS_CODE) return json({ error: 'code' }, 401);
 
     if (path === 'state' && method === 'GET') return json((await loadState(env)) || { data: null, updated: 0 });
+    if (path === 'backups' && method === 'GET') {
+      const { results } = await env.DB.prepare("SELECT k, v FROM kv WHERE k LIKE 'bak:%' ORDER BY k DESC LIMIT 200").all();
+      return json({ list: (results || []).map(r => ({ k: r.k, at: r.k.slice(4), ...stateSummary(r.v) })) });
+    }
+    if (path === 'backups/restore' && method === 'POST') {
+      const { k } = await request.json();
+      const raw = k && k.startsWith('bak:') ? await kvGet(env, k) : null;
+      if (!raw) return json({ error: '找不到這份備份' }, 404);
+      await backupState(env);
+      const o = JSON.parse(raw); o.updated = Date.now(); if (o.data) o.data.updated = o.updated;
+      await kvSet(env, 'state', JSON.stringify(o));
+      return json({ ok: true, updated: o.updated });
+    }
     if (path === 'state' && method === 'PUT') {
       const raw = await request.text();
       if (raw.length > 900000) return json({ error: 'too large' }, 413);
       const b = JSON.parse(raw);
       if (!b || typeof b.data !== 'object') return json({ error: 'bad body' }, 400);
+      await backupState(env);   // 先把雲端舊版留一份備份，再覆蓋
       await kvSet(env, 'state', JSON.stringify({ data: b.data, updated: +b.updated || Date.now() }));
       const cheer = cheerIfAllDone(env, b.data).catch(e => console.log('cheer error', e.message));
       if (waitUntil) waitUntil(cheer); else await cheer;

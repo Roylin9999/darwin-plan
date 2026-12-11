@@ -369,6 +369,8 @@ body.view #tasks .tt{border-bottom-color:transparent}
 .airow{display:flex;align-items:center;gap:10px;margin-top:8px;flex-wrap:wrap}
 .airow button{border:2.5px solid var(--ink);border-radius:999px;background:var(--green);color:#fff;font:inherit;font-weight:700;padding:6px 16px;cursor:pointer;box-shadow:0 3px 0 var(--ink)}
 .airow button:disabled{opacity:.6}
+.bakbox{margin-top:14px;font-size:14px}.bakbox summary{cursor:pointer;font-weight:700;color:var(--ink-soft)}
+#bakSel{font:inherit;font-size:13px;border:2px solid var(--ink);border-radius:10px;padding:4px 6px;max-width:100%;flex:1;min-width:0}
 .hwday{background:#FFF7E3;border:2.5px dashed var(--ink);border-radius:16px;padding:8px 12px;margin:12px 0}
 .hwday h3{margin:2px 0 6px;font-size:15px}
 .hwday .task{display:flex;align-items:center;gap:8px;padding:4px 0}
@@ -591,6 +593,11 @@ body[data-tab="biz"] .hero,body[data-tab="biz"] .glance{display:none}
       <span id="footNote">紀錄暫存在這台裝置的瀏覽器，部署到雲端後會自動同步。</span>
       <button id="reset">清空範例與紀錄</button>
     </div>
+    <details class="bakbox" id="bakBox" hidden><summary>☁️ 雲端備份與還原</summary>
+      <p class="share-hint" style="text-align:left">每次存檔前，雲端會自動留一份舊版（每小時一份，留約 5 天）。資料不見時，可以選一個時間點還原。</p>
+      <div class="airow"><select id="bakSel"></select><button type="button" id="bakGo">還原這個時間點</button></div>
+      <p class="share-hint" id="bakMsg" style="text-align:left"></p>
+    </details>
   </div>
 </div>
 
@@ -1002,6 +1009,26 @@ async function showQuota(){
       : `本月推播額度已用完（${j.used} / ${j.limit}）。提醒會先存起來，主人下次跟達爾文說話時一起送到。`;
   } catch(e){}
 }
+/* 雲端備份清單與還原 */
+async function bakList(){
+  try {
+    const j = await (await api('backups')).json(); const L = j.list || [];
+    $('bakSel').innerHTML = L.length ? L.map(x => `<option value="${esc(x.k)}">${esc(x.at)} 點｜勾了 ${x.done || 0} 項任務、${x.wk || 0} 項週目標、名單 ${x.people || 0} 位</option>`).join('') : '<option value="">還沒有備份（下次存檔後就會開始留）</option>';
+    $('bakBox').hidden = false;
+  } catch(e){}
+}
+document.addEventListener('click', async e => {
+  if (e.target.id !== 'bakGo' || VIEW) return;
+  const k = $('bakSel').value; if (!k) return;
+  if (!confirm('要把所有資料還原到「' + k.slice(4) + ' 點」的樣子嗎？\n（現在的版本也會先備份起來，還原錯了可以再還原回來）')) return;
+  $('bakMsg').textContent = '還原中…';
+  try {
+    const j = await (await api('backups/restore', {method:'POST', body: JSON.stringify({k})})).json();
+    if (j.error) { $('bakMsg').textContent = j.error; return; }
+    S.updated = 0; try { localStorage.removeItem(STORE_KEY); } catch(_){}
+    location.reload();
+  } catch(_){ $('bakMsg').textContent = '連線失敗，請再試一次。'; }
+});
 async function cloudPull(){
   const r = await api('state');
   if (r.status === 401){ document.getElementById('codeBg').hidden = false; if (codeGet()) document.getElementById('codeErr').textContent = '通關碼不對，請再試一次。'; return false; }
@@ -1011,7 +1038,7 @@ async function cloudPull(){
     try { localStorage.setItem(STORE_KEY, JSON.stringify(S)); } catch(e){}
     applyHw(); if (refreshPresets()) save(); warmDays(); render(); darwin('hello'); darwin('listHello', {}, 'List');
   } else if (S.updated) cloudPush();
-  document.getElementById('codeBg').hidden = true; QOK = true; cloudUI(); showQuota(); loadQuiz(true); loadHw(); return true;
+  document.getElementById('codeBg').hidden = true; QOK = true; cloudUI(); showQuota(); loadQuiz(true); loadHw(); bakList(); return true;
 }
 const viewPref = v => { try { if (v === true) localStorage.setItem('darwin-view', '1'); else if (v === false) localStorage.removeItem('darwin-view'); return localStorage.getItem('darwin-view') === '1'; } catch(e){ return false; } };
 async function enterView(){
