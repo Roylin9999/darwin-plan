@@ -2135,7 +2135,7 @@ const SEASON = {
           folder: 'img/xmas/',   // ← 聖誕版圖片放這個資料夾，檔名跟原圖一樣（例：img/xmas/flower.png）；有放的就自動換，沒放的用原圖
           snow: 22 },            // ← 雪花數量，0＝不要下雪
 };
-const XMAS_IMGS = ['flower','nav-day','nav-week','nav-list','nav-goal','nav-line','sit','cat-sleep','cat-cheer','cat-ball','cat-stretch','cat-wave','cat-read','cat-write','cat-bell','head'];
+const XMAS_IMGS = ['flower','cat-belly','nav-day','nav-week','nav-list','nav-goal','nav-line','sit','cat-sleep','cat-cheer','cat-ball','cat-stretch','cat-wave','cat-read','cat-write','cat-bell','head'];
 (function seasonDress(){
   const q = new URLSearchParams(location.search).get('xmas');
   const t = new Date(Date.now() + 8 * 3600e3), md5 = t.toISOString().slice(5, 10);
