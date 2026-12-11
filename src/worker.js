@@ -2,10 +2,14 @@
 // /api/* 交給後端程式，其餘網址回傳 public/ 裡的網頁檔案。
 import { onRequest, runCron } from '../functions/api/[[path]].js';
 import { watchPage } from './watch.js';
+const CANON = 'https://darwin-plan.wellstoryhall.com';   // ← 正式網址
 
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
+    // 舊網址（workers.dev）打開網頁：自動轉到正式網址，桌面小工具、舊書籤都會跟著過去（API 照常不轉）
+    if (url.hostname.endsWith('.workers.dev') && !url.pathname.startsWith('/api/') && request.method === 'GET')
+      return Response.redirect(CANON + url.pathname + url.search, 301);
     if (url.pathname.startsWith('/api/')) {
       return onRequest({ request, env, params: { path: url.pathname.slice(5).split('/').filter(Boolean) }, waitUntil: p => ctx.waitUntil(p) });
     }
