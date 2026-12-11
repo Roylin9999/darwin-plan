@@ -369,6 +369,12 @@ body.view #tasks .tt{border-bottom-color:transparent}
 .airow{display:flex;align-items:center;gap:10px;margin-top:8px;flex-wrap:wrap}
 .airow button{border:2.5px solid var(--ink);border-radius:999px;background:var(--green);color:#fff;font:inherit;font-weight:700;padding:6px 16px;cursor:pointer;box-shadow:0 3px 0 var(--ink)}
 .airow button:disabled{opacity:.6}
+.hwday{background:#FFF7E3;border:2.5px dashed var(--ink);border-radius:16px;padding:8px 12px;margin:12px 0}
+.hwday h3{margin:2px 0 6px;font-size:15px}
+.hwday .task{display:flex;align-items:center;gap:8px;padding:4px 0}
+.hwday .task .tt{flex:1;font-size:15px}
+.hwday .task.on .tt{text-decoration:line-through;opacity:.6}
+.hwnote{margin:4px 0 0;font-size:12px;color:var(--ink-soft)}
 .hwwait{margin:0 0 8px;font-size:14px;font-weight:700;color:var(--ink-soft);background:var(--orange-soft);border-radius:12px;padding:8px 12px}
 /* 和達爾文聊名單 */
 .chatbox{background:#FFFDF4;border:3px solid var(--ink);border-radius:18px;padding:10px 12px;margin-top:14px}
@@ -460,6 +466,7 @@ body[data-tab="biz"] .hero,body[data-tab="biz"] .glance{display:none}
           <button class="sharebtn" id="shareDay" hidden>打卡分享</button>
         </div>
       </div>
+      <div class="hwday" id="hwDay" hidden></div>
       <div id="tasks"></div>
       <div class="futoday" id="fuToday" hidden></div>
       <div class="fields">
@@ -729,6 +736,18 @@ const CONFIG = {
     ['3/31 前提交完整申請文件'],
   ],
   /* 每天要做的事：依階段（同 phases 順序）和星期（一到日）自動帶入，使用者可以自己增刪 */
+  /* ↓↓↓ 每日任務（2026/12 改版）↓↓↓
+     everyday＝每天一定做；byDay＝特定星期幾多做的（0＝日 … 3＝週三上課日）；
+     partner＝有新夥伴後（總目標勾了「左邊／右邊親推」）每天多做的。
+     LEVEL UP 每週作業不用寫在這裡，日計劃會自動列出「本週作業還沒完成的」 */
+  everyday: ['早晚喝產品，拍一張打卡（自己就是見證）', '傳訊息關心或分享給 3 個人', '名單新增 1 位，或更新 1 位的狀態'],
+  byDay: {
+    3: ['21:00 上 LEVEL UP 課，記下本週作業', '會後會分享今天學到的'],
+    6: ['約好下週要見面的 1 位'],
+    2: ['上群組分享這週的成果和心得', '回顧本週，勾選週目標'],
+  },
+  partner: ['關心新夥伴：今天喝產品了嗎？有沒有問題', '陪新夥伴列名單，或一起做 1 次分享'],
+  /* 舊版：依階段和星期的每日任務（已不再使用，留著給以前的日子對照） */
   daily: [
     [ // 準備與邀約
       ['進後台看左右 BV，更新「左邊 BV」','在名單新增 3 位想邀約的人','傳訊息關心 2 位名單上的朋友'],
@@ -990,7 +1009,7 @@ async function cloudPull(){
   if (j.data && (j.updated||0) > (S.updated||0)){
     S = j.data; if (!S.people) S.people = []; if (!S.lu) S.lu = {left:CONFIG.main.leftStart}; if (!S.line) S.line = {on:true, am:'08:00', pm:'21:00', wk:true};
     try { localStorage.setItem(STORE_KEY, JSON.stringify(S)); } catch(e){}
-    applyHw(); warmDays(); render(); darwin('hello'); darwin('listHello', {}, 'List');
+    applyHw(); if (refreshPresets()) save(); warmDays(); render(); darwin('hello'); darwin('listHello', {}, 'List');
   } else if (S.updated) cloudPush();
   document.getElementById('codeBg').hidden = true; QOK = true; cloudUI(); showQuota(); loadQuiz(true); loadHw(); return true;
 }
@@ -1196,7 +1215,35 @@ $('qList').addEventListener('click', async e => {
 
 let selWeek = weekOf(TODAY), selDay = TODAY;
 /* 第一次打開某一天，就依階段和星期帶入預設任務 */
-const preset = d => { const w = weekOf(d); return w ? (CONFIG.daily[w.pi][(d.getDay()+6)%7] || []).map(t => ({t, d:false})) : []; };
+/* 日計劃上的「本週作業」：列出這週 LEVEL UP 作業還沒完成的，勾了就等於週目標完成 */
+function renderHwDay(){
+  const box = $('hwDay'), w = weekOf(selDay);
+  if (!box) return;
+  if (!w || w.n > HW_WEEKS || !w.acts.length){ box.hidden = true; return; }
+  const a = S.weeks[w.key] || [];
+  const left = w.acts.map((t, i) => ({t, i})).filter(x => !a[x.i]);
+  box.hidden = false;
+  box.innerHTML = `<h3>📚 本週 LEVEL UP 作業${left.length ? `　還有 ${left.length} 項` : '　全部完成！'}</h3>` + w.acts.map((t, i) =>
+    `<div class="task ${a[i] ? 'on' : ''}"><button class="box ${a[i] ? 'on' : ''}" data-hw="${i}" role="checkbox" aria-checked="${!!a[i]}" aria-label="${esc(t)}">${PAW}</button><span class="tt">${esc(t)}</span></div>`).join('')
+    + '<p class="hwnote">勾了這裡＝週目標也完成，這週每天都看得到</p>';
+}
+const hasPartner = () => CONFIG.main && CONFIG.main.items.some(x => /親推/.test(x.title) && S.lu && S.lu[x.id]);
+const preset = d => [...CONFIG.everyday, ...((CONFIG.byDay || {})[d.getDay()] || []), ...(hasPartner() ? CONFIG.partner : [])].map(t => ({t, d:false, a:1}));   /* a＝系統帶入的 */
+/* 換成新版每日任務：今天以後、還沒動過的日子，重新帶入 */
+const OLD_DAILY = new Set(CONFIG.daily.flat(2));
+function refreshPresets(){
+  if (VIEW) return;
+  let n = 0;
+  Object.keys(S.days || {}).forEach(k => {
+    if (k < tk()) return;
+    const r = S.days[k];
+    if (r.touched || r.tasks.some(t => t.d) || !r.tasks.every(t => t.a || OLD_DAILY.has(t.t))) return;   /* 動過（勾了、改了、自己加的）就不動 */
+    const nt = preset(new Date(k + 'T00:00'));
+    if (JSON.stringify(nt.map(t => t.t)) !== JSON.stringify(r.tasks.map(t => t.t))){ r.tasks = nt; n++; }
+  });
+  return n;
+}
+if (refreshPresets()) { try { localStorage.setItem(STORE_KEY, JSON.stringify(S)); } catch(e){} }
 const dayRec = d => S.days[key(d)] || (S.days[key(d)] = {tasks:preset(d), bv:0, note:''});
 const peek = dayRec;
 /* 先把未來兩週的每日任務準備好，LINE 提醒才讀得到 */
@@ -1341,7 +1388,7 @@ function renderDay(rebuild){
   $('dayTitle').textContent = `${md(selDay)} 星期${WD[selDay.getDay()]}` + (+selDay===+TODAY ? '　今天' : '');
   $('dayMeta').textContent = r.tasks.length ? `挑戰第 ${dn} 天　完成 ${done} / ${r.tasks.length}` : `挑戰第 ${dn} 天　還沒寫任務，先填一件吧`;
   $('dayBar').style.width = (p*100)+'%';
-  renderFuToday();
+  renderFuToday(); renderHwDay();
   $('cheer').classList.toggle('show', r.tasks.length>0 && p===1);
   $('shareDay').hidden = done === 0;
   $('dayCat').src = 'img/cat-' + (!r.tasks.length ? 'sleep' : p===1 ? 'cheer' : done ? 'ball' : 'stretch') + '.png';
@@ -1380,8 +1427,9 @@ document.addEventListener('click', e => {
   else if (ds.w){ selWeek = WEEKS[ds.w-1]; selDay = (TODAY>=selWeek.s && TODAY<=selWeek.e) ? TODAY : selWeek.s; }
   else if (ds.a){ const a = S.weeks[selWeek.key] || (S.weeks[selWeek.key]=[]); a[ds.a] = !a[ds.a]; }
   else if (ds.d){ selDay = selWeek.days.find(d => key(d)===ds.d); }
+  else if (ds.hw){ const w = weekOf(selDay), a = S.weeks[w.key] || (S.weeks[w.key]=[]); a[ds.hw] = !a[ds.hw]; }
   else if (ds.t){ const t = dayRec(selDay).tasks[ds.t]; t.d = !t.d; if (t.d && +selDay===+TODAY){ save(); render(); darwin('taskDone',{task:t.t}); return; } }
-  else if (ds.x){ dayRec(selDay).tasks.splice(ds.x,1); }
+  else if (ds.x){ dayRec(selDay).tasks.splice(ds.x,1); dayRec(selDay).touched = 1; }
   else if (b.id==='lineOn'){ S.line.on = !S.line.on; }
   else if (b.id==='lineWk'){ S.line.wk = !S.line.wk; }
   else if (b.id==='reset'){
@@ -1392,14 +1440,14 @@ document.addEventListener('click', e => {
 });
 $('tasks').addEventListener('input', e => {
   if (VIEW) return;
-  if (e.target.dataset.ti !== undefined){ e.target.value = e.target.value.replace(/\n/g,''); fitTasks(); dayRec(selDay).tasks[e.target.dataset.ti].t = e.target.value; save(); renderLine(); }
+  if (e.target.dataset.ti !== undefined){ e.target.value = e.target.value.replace(/\n/g,''); fitTasks(); dayRec(selDay).tasks[e.target.dataset.ti].t = e.target.value; dayRec(selDay).touched = 1; save(); renderLine(); }
 });
 function addTask(el){
   const v = el.value.trim(); if (!v) return;
-  dayRec(selDay).tasks.push({t:v, d:false}); save(); render(); $('task-new').focus(); darwin('taskAdd',{task:v});
+  dayRec(selDay).tasks.push({t:v, d:false}); dayRec(selDay).touched = 1; save(); render(); $('task-new').focus(); darwin('taskAdd',{task:v});
 }
 $('tasks').addEventListener('keydown', e => { if (e.key==='Enter' && !e.isComposing && e.target.id==='task-new'){ e.preventDefault(); addTask(e.target); } });
-$('tasks').addEventListener('focusout', e => { if (e.target.id==='task-new' && e.target.value.trim()){ const v=e.target.value.trim(); dayRec(selDay).tasks.push({t:v,d:false}); save(); render(); darwin('taskAdd',{task:v}); } });
+$('tasks').addEventListener('focusout', e => { if (e.target.id==='task-new' && e.target.value.trim()){ const v=e.target.value.trim(); dayRec(selDay).tasks.push({t:v,d:false}); dayRec(selDay).touched = 1; save(); render(); darwin('taskAdd',{task:v}); } });
 $('dayBv').addEventListener('change', e => { const v = +e.target.value||0; if (v>0) darwin('bv',{bv:v}); });
 $('dayBv').addEventListener('input', e => { if (VIEW) return; dayRec(selDay).bv = Math.max(0, +e.target.value||0); save(); const keep = document.activeElement; render(); keep.focus(); });
 $('dayNote').addEventListener('input', e => { if (VIEW) return; dayRec(selDay).note = e.target.value; save(); });
@@ -1532,7 +1580,7 @@ async function darwin(ev, d = {}, where = 'Day'){
   } catch(e){ /* 連不上就保留內建回應 */ }
 }
 $('luConds').addEventListener('click', e => { if (VIEW) return; const b = e.target.closest('[data-lu]'); if (!b) return;
-  S.lu[b.dataset.lu] = S.lu[b.dataset.lu] ? 0 : 1; save(); render(); });
+  S.lu[b.dataset.lu] = S.lu[b.dataset.lu] ? 0 : 1; refreshPresets(); save(); render(); });   /* 有了新夥伴，今天以後的每日任務自動加上陪新夥伴 */
 $('luLeft').addEventListener('input', e => { if (VIEW) return; S.lu.left = Math.max(0, +e.target.value || 0); save(); render(); });
 $('aiAsk').addEventListener('click', () => darwin('advice'));
 
