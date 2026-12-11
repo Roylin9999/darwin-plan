@@ -423,6 +423,29 @@ a.addbtn{text-decoration:none;display:inline-block}
 .notePlan .acts .go{background:var(--green);color:#fff;box-shadow:0 3px 0 var(--ink)}
 body.view #noteAi,body.view #notePlan,body.view #fuToday .ok{display:none}
 body[data-tab="biz"] .hero,body[data-tab="biz"] .glance{display:none}
+
+/* ===== 聖誕風格：12/1～12/31 自動套用，1/1 起自動回到原本設計（日期在 SEASON 設定）===== */
+body.xmas{
+  --bg:#FFF7EC; --orange:#D7383B; --orange-soft:#FFD9D6; --green:#2F8F5B; --green-soft:#DDF1E2;
+  --pink:#E9686B; --pink-soft:#FFE3E1; --sky:#DCEFE0;
+  background-image:
+    radial-gradient(circle at 10px 10px, #F6C9C4 2.6px, transparent 3px),
+    radial-gradient(circle at 28px 28px, #CBE6D2 2.6px, transparent 3px);
+  background-size:36px 36px;
+}
+body.xmas .hero{position:relative;overflow:hidden;padding-top:22px}
+body.xmas .hero::before{   /* 頂端的拐杖糖彩帶 */
+  content:"";position:absolute;left:0;right:0;top:0;height:12px;
+  background:repeating-linear-gradient(-45deg,#D7383B 0 12px,#fff 12px 24px,#2F8F5B 24px 36px,#fff 36px 48px);
+  border-bottom:2.5px solid var(--ink)}
+body.xmas .hero-top .catwrap{position:relative;flex:none}
+body.xmas .hero-top .hat{position:absolute;width:44px;left:20px;top:-12px;transform:rotate(-6deg);z-index:2;pointer-events:none;filter:drop-shadow(0 2px 0 rgba(74,44,26,.25))}
+body.xmas .xmas-tag{display:inline-block}
+.xmas-tag{display:none;margin-left:6px;font-size:13px;font-weight:700;color:#fff;background:var(--green);border:2px solid var(--ink);border-radius:999px;padding:0 10px;vertical-align:middle}
+.snow{position:fixed;inset:0;pointer-events:none;z-index:5;overflow:hidden}
+.snow i{position:absolute;top:-24px;color:#fff;text-shadow:0 0 2px #B8C9D6,0 0 1px #8FA6B8;font-style:normal;animation:snowfall linear infinite}
+@keyframes snowfall{to{transform:translate(var(--dx),110vh) rotate(240deg)}}
+@media (prefers-reduced-motion:reduce){.snow{display:none}}
 </style>
 </head>
 <body>
@@ -433,9 +456,9 @@ body[data-tab="biz"] .hero,body[data-tab="biz"] .glance{display:none}
 <div class="wrap">
   <header class="card hero">
     <div class="hero-top">
-      <img src="img/flower.png" alt="戴著橘色花圈的達爾文">
+      <span class="catwrap"><img id="heroCat" src="img/flower.png" alt="戴著橘色花圈的達爾文"><svg class="hat" id="xmasHat" hidden viewBox="0 0 64 56" aria-hidden="true"><path d="M8 44 C18 20 34 6 52 10 C46 18 44 30 46 44 Z" fill="#D7383B" stroke="#4A2C1A" stroke-width="3" stroke-linejoin="round"/><rect x="3" y="40" width="48" height="12" rx="6" fill="#fff" stroke="#4A2C1A" stroke-width="3"/><circle cx="54" cy="10" r="7" fill="#fff" stroke="#4A2C1A" stroke-width="3"/></svg></span>
       <div>
-        <div class="eyebrow" style="font-family:var(--display);font-size:17px;letter-spacing:.04em;color:var(--orange)" id="siteEyebrow">Level Up</div>
+        <div class="eyebrow" style="font-family:var(--display);font-size:17px;letter-spacing:.04em;color:var(--orange)"><span id="siteEyebrow">Level Up</span><span class="xmas-tag">🎄 聖誕版</span></div>
         <h1 id="siteTitle">達爾文豪宅計劃</h1>
         <div class="count">距離 <span id="dlDate">2/5</span> 還有 <b id="daysLeft">0</b> 天</div>
       </div>
@@ -2103,6 +2126,47 @@ $('toEdit').addEventListener('click', () => { $('codeErr').textContent = ''; $('
 $('codeBg').addEventListener('click', e => { if (e.target.id === 'codeBg' && VIEW) $('codeBg').hidden = true; });
 /* 手機把網頁放在背景很久再打開：先跟雲端對齊，避免舊畫面蓋掉新資料 */
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && CLOUD && !VIEW && QOK) cloudPull().catch(() => {}); });
+
+/* ===== 季節裝扮 =====
+   聖誕風格在 from～to（月-日，台北時間）之間自動開啟，過了就自動回到原本設計。
+   預覽：網址加 ?xmas=1 強制開、?xmas=0 強制關 */
+const SEASON = {
+  xmas: { from: '12-01', to: '12-31',
+          folder: 'img/xmas/',   // ← 聖誕版圖片放這個資料夾，檔名跟原圖一樣（例：img/xmas/flower.png）；有放的就自動換，沒放的用原圖
+          snow: 22 },            // ← 雪花數量，0＝不要下雪
+};
+const XMAS_IMGS = ['flower','nav-day','nav-week','nav-list','nav-goal','nav-line','sit','cat-sleep','cat-cheer','cat-ball','cat-stretch','cat-wave','cat-read','cat-write','cat-bell','head'];
+(function seasonDress(){
+  const q = new URLSearchParams(location.search).get('xmas');
+  const t = new Date(Date.now() + 8 * 3600e3), md5 = t.toISOString().slice(5, 10);
+  const X = SEASON.xmas, on = q === '1' || (q !== '0' && md5 >= X.from && md5 <= X.to);
+  if (!on) return;
+  document.body.classList.add('xmas');
+  /* 有聖誕版的圖就換上（之後畫面再換圖也會自動換） */
+  const have = new Set(), re = /\/img\/([a-z0-9_-]+\.png)$/i;
+  const swap = el => { const m = el.src && el.src.match(re); if (m && have.has(m[1])) el.src = X.folder + m[1]; };
+  const swapAll = () => document.querySelectorAll('img').forEach(swap);
+  new MutationObserver(ms => ms.forEach(m => {
+    if (m.type === 'attributes' && m.target.tagName === 'IMG') swap(m.target);
+    m.addedNodes && m.addedNodes.forEach(n => { if (n.nodeType === 1){ if (n.tagName === 'IMG') swap(n); else n.querySelectorAll && n.querySelectorAll('img').forEach(swap); } });
+  })).observe(document.body, {subtree:true, childList:true, attributes:true, attributeFilter:['src']});
+  XMAS_IMGS.forEach(n => {
+    const im = new Image();
+    im.onload = () => { have.add(n + '.png'); swapAll(); };
+    im.onerror = () => { if (n === 'flower') document.getElementById('xmasHat').removeAttribute('hidden'); };   // 沒有聖誕版主圖：原圖戴上聖誕帽
+    im.src = X.folder + n + '.png';
+  });
+  if (X.snow && !matchMedia('(prefers-reduced-motion: reduce)').matches){
+    const box = document.createElement('div'); box.className = 'snow'; box.setAttribute('aria-hidden', 'true');
+    for (let i = 0; i < X.snow; i++){
+      const f = document.createElement('i'); f.textContent = i % 3 ? '•' : '❄';
+      const size = 8 + Math.random() * 12;
+      f.style.cssText = `left:${Math.random()*100}%;font-size:${size}px;opacity:${.55+Math.random()*.4};animation-duration:${9+Math.random()*10}s;animation-delay:${-Math.random()*18}s;--dx:${(Math.random()*60-30).toFixed(0)}px`;
+      box.appendChild(f);
+    }
+    document.body.appendChild(box);
+  }
+})();
 quizBind();
 warmDays();
 applyMode();
