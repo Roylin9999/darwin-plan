@@ -544,6 +544,9 @@ export async function onRequest({ request, env, params, waitUntil }) {
       if (raw.length > 900000) return json({ error: 'too large' }, 413);
       const b = JSON.parse(raw);
       if (!b || typeof b.data !== 'object') return json({ error: 'bad body' }, 400);
+      const cur = await loadState(env);
+      if (b.base != null && cur && (cur.updated || 0) > (+b.base || 0) && (+b.base || 0) > 0)
+        return json({ error: 'stale', updated: cur.updated }, 409);   // 這台的畫面是舊的：雲端有更新的版本，不讓它蓋掉
       await backupState(env);   // 先把雲端舊版留一份備份，再覆蓋
       await kvSet(env, 'state', JSON.stringify({ data: b.data, updated: +b.updated || Date.now() }));
       const cheer = cheerIfAllDone(env, b.data).catch(e => console.log('cheer error', e.message));

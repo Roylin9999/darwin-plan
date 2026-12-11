@@ -991,10 +991,21 @@ const save = () => {
 let CLOUD = false, pushTimer = null, QOK = false;   /* QOK：通關碼正確、可以看問卷 */
 const codeGet = () => { try { return localStorage.getItem('darwin-code') || ''; } catch(e){ return ''; } };
 const api = (path, opt = {}) => fetch('api/' + path, {...opt, headers: {'content-type':'application/json', 'x-code': codeGet()}});
+/* 防止舊畫面蓋掉新資料：記住「這台上次跟雲端對齊的版本」，存檔時一起送；
+   雲端如果已經有更新的版本（別台裝置改過），就不覆蓋，改成先抓最新的 */
+let SYNC_AT = 0;
+async function pushState(){
+  const sent = S.updated || 0;
+  const r = await api('state', {method:'PUT', body: JSON.stringify({data:S, updated:sent, base:SYNC_AT})});
+  if (r.status === 409){ await cloudPull(true); syncNote('別的裝置剛改過，已經換成最新的資料，剛剛那一下請再做一次 🙏'); return false; }
+  if (r.ok) SYNC_AT = sent;
+  return r.ok;
+}
+function syncNote(t){ const el = $('lineMsg'); if (el) el.textContent = t; try { const x = $('dayMeta'); if (x) x.textContent = t; } catch(_){} }
 function cloudPush(){
   if (!CLOUD || VIEW) return;
   clearTimeout(pushTimer);
-  pushTimer = setTimeout(() => { api('state', {method:'PUT', body: JSON.stringify({data:S, updated:S.updated||0})}).catch(()=>{}); }, 800);
+  pushTimer = setTimeout(() => { pushState().catch(()=>{}); }, 800);
 }
 function cloudUI(msg){
   document.getElementById('lineTag').textContent = CLOUD ? '雲端已連線' : '尚未連線';
@@ -1029,15 +1040,16 @@ document.addEventListener('click', async e => {
     location.reload();
   } catch(_){ $('bakMsg').textContent = '連線失敗，請再試一次。'; }
 });
-async function cloudPull(){
+async function cloudPull(force){
   const r = await api('state');
   if (r.status === 401){ document.getElementById('codeBg').hidden = false; if (codeGet()) document.getElementById('codeErr').textContent = '通關碼不對，請再試一次。'; return false; }
   const j = await r.json();
-  if (j.data && (j.updated||0) > (S.updated||0)){
+  if (j.data && (force || (j.updated||0) > (S.updated||0) || (j.updated||0) > SYNC_AT && SYNC_AT)){
+    SYNC_AT = j.updated || 0;
     S = j.data; if (!S.people) S.people = []; if (!S.lu) S.lu = {left:CONFIG.main.leftStart}; if (!S.line) S.line = {on:true, am:'08:00', pm:'21:00', wk:true};
     try { localStorage.setItem(STORE_KEY, JSON.stringify(S)); } catch(e){}
     applyHw(); if (refreshPresets()) save(); warmDays(); render(); darwin('hello'); darwin('listHello', {}, 'List');
-  } else if (S.updated) cloudPush();
+  } else { if (!SYNC_AT) SYNC_AT = j.updated || 0; if (S.updated && S.updated > SYNC_AT) cloudPush(); }
   document.getElementById('codeBg').hidden = true; QOK = true; cloudUI(); showQuota(); loadQuiz(true); loadHw(); bakList(); return true;
 }
 const viewPref = v => { try { if (v === true) localStorage.setItem('darwin-view', '1'); else if (v === false) localStorage.removeItem('darwin-view'); return localStorage.getItem('darwin-view') === '1'; } catch(e){ return false; } };
@@ -1135,8 +1147,7 @@ function quizSoften(){
 }
 async function pushNow(){
   save(); clearTimeout(pushTimer);
-  const r = await api('state', {method:'PUT', body: JSON.stringify({data:S, updated:S.updated})});
-  return r.ok;
+  return pushState();
 }
 /* 60 秒問卷專區 */
 let QZ = [], qzAt = 0, qzOpen = false;
@@ -1449,12 +1460,12 @@ document.addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
   const ds = b.dataset;
   if (ds.go){ setTab(ds.go); try{ location.hash = ds.go; }catch(_){} return; }
-  if (ds.wk){ const w = WEEKS[selWeek.n-1+(+ds.wk)]; if (!w) return; selWeek = w; selDay = (TODAY>=w.s && TODAY<=w.e) ? TODAY : w.s; save(); render(); return; }
+  if (ds.wk){ const w = WEEKS[selWeek.n-1+(+ds.wk)]; if (!w) return; selWeek = w; selDay = (TODAY>=w.s && TODAY<=w.e) ? TODAY : w.s; render(); return; }   /* 只是切換週次，不存檔 */
   if (VIEW && !ds.w && !ds.d) return;
   if (ds.c){ const i = +ds.i, v = S.cond[ds.c]||0; S.cond[ds.c] = (v === i+1) ? i : i+1; }
-  else if (ds.w){ selWeek = WEEKS[ds.w-1]; selDay = (TODAY>=selWeek.s && TODAY<=selWeek.e) ? TODAY : selWeek.s; }
+  else if (ds.w){ selWeek = WEEKS[ds.w-1]; selDay = (TODAY>=selWeek.s && TODAY<=selWeek.e) ? TODAY : selWeek.s; render(); return; }
   else if (ds.a){ const a = S.weeks[selWeek.key] || (S.weeks[selWeek.key]=[]); a[ds.a] = !a[ds.a]; }
-  else if (ds.d){ selDay = selWeek.days.find(d => key(d)===ds.d); }
+  else if (ds.d){ selDay = selWeek.days.find(d => key(d)===ds.d); render(); return; }
   else if (ds.hw){ const w = weekOf(selDay), a = S.weeks[w.key] || (S.weeks[w.key]=[]); a[ds.hw] = !a[ds.hw]; }
   else if (ds.t){ const t = dayRec(selDay).tasks[ds.t]; t.d = !t.d; if (t.d && +selDay===+TODAY){ save(); render(); darwin('taskDone',{task:t.t}); return; } }
   else if (ds.x){ dayRec(selDay).tasks.splice(ds.x,1); dayRec(selDay).touched = 1; }
@@ -2090,6 +2101,8 @@ $('aiTest').addEventListener('click', async e => { const b = e.currentTarget; b.
 $('toView').addEventListener('click', () => { enterView().catch(() => { $('codeErr').textContent = '連線失敗，請稍後再試。'; }); });
 $('toEdit').addEventListener('click', () => { $('codeErr').textContent = ''; $('codeBg').hidden = false; });
 $('codeBg').addEventListener('click', e => { if (e.target.id === 'codeBg' && VIEW) $('codeBg').hidden = true; });
+/* 手機把網頁放在背景很久再打開：先跟雲端對齊，避免舊畫面蓋掉新資料 */
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && CLOUD && !VIEW && QOK) cloudPull().catch(() => {}); });
 quizBind();
 warmDays();
 applyMode();
