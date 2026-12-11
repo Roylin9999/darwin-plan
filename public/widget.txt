@@ -1,0 +1,306 @@
+// 達爾文小工具 — iPhone 桌面／鎖定畫面小工具（Scriptable）
+// 每種大小顯示的內容不一樣，點小工具會打開達爾文豪宅計劃網站。
+//
+//   小：達爾文＋今天的進度圈＋下一件要做的事
+//   中：左邊達爾文和進度圈，右邊今天的任務，底下 Level Up 和營養挑戰的進度條
+//   大：今天的任務、本週目標和本週里程碑、Level Up 和營養挑戰，三區用細線隔開
+//   鎖定畫面（長方形）：今天完成幾件＋接下來 2 件
+//   鎖定畫面（圓形）：今天完成幾件
+//   鎖定畫面（時間上面那一行）：今天幾件、下一件
+//
+// 安裝方式：
+// 1. App Store 安裝 Scriptable
+// 2. Scriptable 右上角 ＋，把這整份貼進去，名稱改成「達爾文」
+// 3. 先在 Scriptable 裡按一次 ▶ 執行，輸入網站的通關碼（只會存在這支手機的鑰匙圈），再選一種大小預覽
+// 4. 桌面：長按 → 左上角 ＋ → Scriptable → 選大小 → 加入；長按小工具 → 編輯小工具 → Script 選「達爾文」
+// 5. 鎖定畫面：長按鎖定畫面 → 自訂 → 鎖定畫面 → 加入小工具 → Scriptable → 點它 → Script 選「達爾文」
+//
+// ↓↓↓ 可調整設定 ↓↓↓
+const SITE_URL = 'https://darwin-plan.wellstoryhall.com';  // ← 網站網址（最後不要加斜線）
+const LARGE_TASKS = 4;          // 大尺寸列幾件今天的任務
+const MEDIUM_TASKS = 3;         // 中尺寸列幾件
+const LEFT_TARGET = 5000;       // Level Up：左邊 BV 目標
+const TIERS = [1200, 2400, 3600, 5000];   // 每過一階領一筆 9千5（5,000 階領兩筆）
+const NUTRI_TARGET = 3000;      // 營養挑戰獎：營養產品 BV 目標
+const COLORS = {
+  bg:     '#FFF3C9',   // 底色（奶油黃）
+  ink:    '#4A2C1A',   // 文字（達爾文的描邊棕）
+  soft:   '#8C6B55',   // 次要文字
+  done:   '#86B544',   // 完成（眼睛綠）
+  orange: '#F47A1F',   // 強調（花圈橘）
+  pink:   '#F59C96',   // 營養挑戰（耳朵粉）
+  bar:    '#F3E8DA',   // 進度條底
+};
+// ↑↑↑ 可調整設定 ↑↑↑
+
+const KEY = 'darwin-plan-code';
+const PAW = '🐾';
+const C = Object.fromEntries(Object.entries(COLORS).map(([k, v]) => [k, new Color(v)]));
+let family = config.widgetFamily || 'large';
+
+async function askCode() {
+  const a = new Alert();
+  a.title = '達爾文小工具';
+  a.message = '輸入網站的通關碼';
+  a.addSecureTextField('通關碼', '');
+  a.addAction('儲存');
+  a.addCancelAction('取消');
+  if (await a.present() === -1) return '';
+  const v = a.textFieldValue(0).trim();
+  if (v) Keychain.set(KEY, v);
+  return v;
+}
+
+function todayKey() {
+  const d = new Date();
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+const dayDiff = (a, b) => Math.round((new Date(b + 'T00:00') - new Date(a + 'T00:00')) / 864e5);
+const md = k => { const [, m, d] = k.split('-'); return (+m) + '/' + (+d); };
+
+async function loadState(code) {
+  const r = new Request(SITE_URL + '/api/state');
+  r.headers = { 'x-code': code };
+  r.timeoutInterval = 15;
+  const j = await r.loadJSON();
+  if (r.response.statusCode === 401) {
+    Keychain.remove(KEY);
+    throw new Error('通關碼不對，請在 Scriptable 裡重新執行一次');
+  }
+  return j.data;
+}
+
+// 達爾文的圖：第一次下載後存在手機裡
+async function catImage(name) {
+  const fm = FileManager.local(), path = fm.joinPath(fm.cacheDirectory(), 'darwin-' + name + '.png');
+  if (fm.fileExists(path)) return fm.readImage(path);
+  try { const img = await new Request(SITE_URL + '/img/cat-' + name + '.png').loadImage(); fm.writeImage(path, img); return img; }
+  catch (e) { return null; }
+}
+
+function bar(stack, pct, w, h, color) {
+  const ctx = new DrawContext();
+  ctx.size = new Size(w, h); ctx.opaque = false; ctx.respectScreenScale = true;
+  const p = new Path(); p.addRoundedRect(new Rect(0, 0, w, h), h / 2, h / 2); ctx.addPath(p); ctx.setFillColor(C.bar); ctx.fillPath();
+  if (pct > 0) { const q = new Path(); q.addRoundedRect(new Rect(0, 0, Math.max(h, w * Math.min(1, pct)), h), h / 2, h / 2); ctx.addPath(q); ctx.setFillColor(color); ctx.fillPath(); }
+  stack.addImage(ctx.getImage()).imageSize = new Size(w, h);
+}
+
+function text(stack, t, size, color, bold, lines) {
+  const x = stack.addText(t);
+  x.font = bold ? Font.boldRoundedSystemFont(size) : Font.regularRoundedSystemFont(size);
+  if (color) x.textColor = color;
+  x.lineLimit = lines || 1;
+  return x;
+}
+
+function checkRow(stack, label, done, size) {
+  const row = stack.addStack(); row.centerAlignContent();
+  text(row, done ? '✓' : '○', size, done ? C.done : C.orange, true);
+  row.addSpacer(6);
+  text(row, label, size, done ? C.soft : C.ink);
+  stack.addSpacer(3);
+}
+
+/* ---------- 整理資料 ---------- */
+function digest(S) {
+  const meta = S.meta || {}, k = todayKey();
+  const tasks = ((S.days && S.days[k] && S.days[k].tasks) || []).map(t => ({ t: String(t.t), d: !!t.d }));
+  const done = tasks.filter(t => t.d).length;
+  const todo = tasks.filter(t => !t.d);
+  const wk = (meta.weeks || []).find(x => k >= x.s && k <= x.e);
+  const wchk = wk && S.weeks ? (S.weeks[wk.n] || []) : [];
+  const weekActs = wk ? (wk.acts || []).map((a, i) => ({ t: a, d: !!wchk[i] })) : [];
+  // Level Up：左邊 BV 和已達成的 9千5 筆數；營養挑戰：每天登記的營養產品 BV 加總
+  const lu = S.lu || {}, leftBV = +lu.left || 0;
+  const chq = TIERS.reduce((n, t, i) => n + (leftBV >= t ? (i === TIERS.length - 1 ? 2 : 1) : 0), 0);
+  const nutri = Object.values(S.days || {}).reduce((n, r) => n + (+r.bv || 0), 0);
+  return {
+    name: meta.name || '主人', tasks, done, todo, wk, weekActs,
+    leftBV, chq, expand: !!lu.expand, nutri,
+    left: meta.deadline ? Math.max(0, dayDiff(k, meta.deadline)) : null,
+    deadline: meta.deadline ? md(meta.deadline) : '2/5',
+    allDone: tasks.length > 0 && done === tasks.length,
+  };
+}
+// 和網站日計劃一樣：沒任務在睡覺、還沒開始伸懶腰、做到一半玩球、全部完成歡呼
+const mood = D => !D.tasks.length ? 'sleep' : D.allDone ? 'cheer' : D.done ? 'ball' : 'stretch';
+const headline = D => !D.tasks.length ? '今天還沒有任務' : D.allDone ? '今天全部完成！' : `今天 ${D.done} / ${D.tasks.length} 件`;
+const cheer = D => D.allDone ? `${D.name}最棒了！` : D.done ? '好棒，繼續慢慢來' : '我陪你開始第一件';
+
+/* ---------- 鎖定畫面 ---------- */
+function lockWidget(w, D) {
+  if (family === 'accessoryInline') {
+    text(w, D.allDone ? `${PAW} 今天全部完成！` : `${PAW} ${D.done}/${D.tasks.length}・${D.todo[0] ? D.todo[0].t : '打開網站填任務'}`, 12);
+    return;
+  }
+  if (family === 'accessoryCircular') {
+    w.addSpacer();
+    const s = w.addStack(); s.addSpacer(); const v = s.addStack(); v.layoutVertically();
+    text(v, PAW, 14).centerAlignText();
+    text(v, D.allDone ? '完成' : `${D.done}/${D.tasks.length}`, 15, null, true).centerAlignText();
+    s.addSpacer(); w.addSpacer();
+    return;
+  }
+  // accessoryRectangular
+  text(w, `${PAW} ` + headline(D), 13, null, true);
+  for (const t of D.todo.slice(0, 2)) text(w, '・' + t.t, 12);
+  if (D.allDone && D.left !== null) text(w, `距 ${D.deadline} 還有 ${D.left} 天`, 12);
+}
+
+/* ---------- 共用：進度圈、分隔線、兩條目標進度 ---------- */
+function ringImage(done, total, size, allDone) {
+  const ctx = new DrawContext(); ctx.size = new Size(size, size); ctx.opaque = false; ctx.respectScreenScale = true;
+  const lw = Math.round(size * 0.13), r = (size - lw) / 2, c = size / 2;
+  const arc = (from, to, color) => {
+    const p = new Path(), steps = Math.max(2, Math.ceil((to - from) * 60));
+    const pts = []; for (let i = 0; i <= steps; i++) { const a = -Math.PI / 2 + 2 * Math.PI * (from + (to - from) * i / steps); pts.push(new Point(c + r * Math.cos(a), c + r * Math.sin(a))); }
+    p.addLines(pts); ctx.addPath(p); ctx.setStrokeColor(color); ctx.setLineWidth(lw); ctx.strokePath();
+  };
+  arc(0, 1, C.bar);
+  const pct = total ? done / total : 0;
+  if (pct > 0) arc(0, Math.min(1, pct), allDone ? C.done : C.orange);
+  ctx.setTextAlignedCenter(); ctx.setTextColor(C.ink); ctx.setFont(Font.boldRoundedSystemFont(size * 0.26));
+  ctx.drawTextInRect(total ? `${done}/${total}` : '0', new Rect(0, size / 2 - size * 0.17, size, size * 0.4));
+  return ctx.getImage();
+}
+function hr(w) { w.addSpacer(7); const l = w.addStack(); l.size = new Size(0, 1); l.backgroundColor = C.bar; l.addSpacer(); w.addSpacer(7); }
+// 左：Level Up（左邊 BV／5,000，附 9千5 筆數）　右：營養挑戰（營養產品 BV／3,000）
+function goalPair(stack, D, width, full) {
+  const row = stack.addStack();
+  const items = [
+    { label: 'Level Up', now: D.leftBV, target: LEFT_TARGET, color: C.orange, extra: `9千5 ${D.chq}/5` },
+    { label: full ? '營養挑戰' : '營養', now: D.nutri, target: NUTRI_TARGET, color: C.pink, extra: '' },
+  ];
+  items.forEach((b, i) => {
+    if (i) row.addSpacer(10);
+    const col = row.addStack(); col.layoutVertically();
+    const top = col.addStack();
+    text(top, b.label, 10, C.soft, true); top.addSpacer();
+    text(top, full ? `${Math.round(b.now).toLocaleString()}/${b.target.toLocaleString()}` : Math.round(b.now).toLocaleString(), 10, C.soft);
+    col.addSpacer(3);
+    bar(col, b.now / b.target, width, 6, b.color);
+    if (full && b.extra) { col.addSpacer(2); text(col, b.extra + (D.chq && !D.expand ? '・擴展業務後領取' : ''), 9, C.soft); }
+  });
+}
+
+/* ---------- 小 ---------- */
+async function smallWidget(w, D) {
+  const top = w.addStack(); top.topAlignContent();
+  const img = await catImage(mood(D));
+  if (img) top.addImage(img).imageSize = new Size(52, 52);
+  top.addSpacer();
+  top.addImage(ringImage(D.done, D.tasks.length, 48, D.allDone)).imageSize = new Size(48, 48);
+  w.addSpacer();
+  if (D.allDone) { text(w, '今天全部完成！', 14, C.done, true); w.addSpacer(2); text(w, D.left !== null ? `距 ${D.deadline} 還有 ${D.left} 天` : '', 10, C.soft); }
+  else if (D.todo[0]) { text(w, '下一件', 10, C.soft); w.addSpacer(2); text(w, D.todo[0].t, 13, C.ink, true, 2); }
+  else text(w, '打開網站填一件今天要做的事', 12, C.soft, false, 2);
+}
+
+/* ---------- 中 ---------- */
+async function mediumWidget(w, D) {
+  const row = w.addStack(); row.centerAlignContent();
+  const left = row.addStack(); left.layoutVertically(); left.size = new Size(92, 130); left.centerAlignContent();
+  const img = await catImage(mood(D));
+  const imgRow = left.addStack(); imgRow.addSpacer();
+  if (img) imgRow.addImage(img).imageSize = new Size(50, 50);
+  imgRow.addSpacer();
+  left.addSpacer(4);
+  const ringRow = left.addStack(); ringRow.addSpacer();
+  ringRow.addImage(ringImage(D.done, D.tasks.length, 50, D.allDone)).imageSize = new Size(50, 50);
+  ringRow.addSpacer();
+  left.addSpacer(4);
+  const capRow = left.addStack(); capRow.addSpacer();
+  text(capRow, D.left !== null ? `距 ${D.deadline} ${D.left} 天` : '今天', 10, C.soft); capRow.addSpacer();
+
+  const line = row.addStack(); line.size = new Size(1, 120); line.backgroundColor = C.bar;
+  row.addSpacer(12);
+
+  const right = row.addStack(); right.layoutVertically(); right.size = new Size(0, 130);
+  text(right, D.allDone ? '今天全部完成！' : '今天', 11, D.allDone ? C.done : C.soft, true);
+  right.addSpacer(4);
+  const list = D.todo.concat(D.tasks.filter(t => t.d)).slice(0, MEDIUM_TASKS);
+  if (!D.tasks.length) text(right, '還沒有任務，打開網站填一件吧', 12, C.soft, false, 2);
+  for (const t of list) checkRow(right, t.t, t.d, 13);
+  right.addSpacer();
+  goalPair(right, D, 92, false);
+}
+
+/* ---------- 大 ---------- */
+async function largeWidget(w, D) {
+  const top = w.addStack(); top.centerAlignContent();
+  const img = await catImage(mood(D));
+  if (img) { top.addImage(img).imageSize = new Size(52, 52); top.addSpacer(10); }
+  const head = top.addStack(); head.layoutVertically();
+  text(head, headline(D), 19, D.allDone ? C.done : C.ink, true);
+  text(head, D.wk ? `第 ${D.wk.n} 週・${D.wk.phase}・${cheer(D)}` : cheer(D), 11, C.soft);
+  top.addSpacer();
+  if (D.left !== null) {
+    const dl = top.addStack(); dl.layoutVertically();
+    const n = text(dl, String(D.left), 20, C.orange, true); n.rightAlignText();
+    const l = text(dl, `天到 ${D.deadline}`, 10, C.soft); l.rightAlignText();
+  }
+  hr(w);
+
+  // 今天
+  text(w, '今天', 11, C.soft, true); w.addSpacer(4);
+  const list = D.todo.concat(D.tasks.filter(t => t.d)).slice(0, LARGE_TASKS);
+  if (!D.tasks.length) text(w, '還沒有任務，打開網站填一件吧', 12, C.soft);
+  for (const t of list) checkRow(w, t.t, t.d, 13);
+  const more = D.tasks.length - list.length;
+  if (more > 0) text(w, `還有 ${more} 件`, 10, C.soft);
+
+  // 本週
+  if (D.weekActs.length) {
+    hr(w);
+    const h = w.addStack();
+    text(h, `本週目標 ${D.weekActs.filter(a => a.d).length} / ${D.weekActs.length}`, 11, C.soft, true); h.addSpacer();
+    if (D.wk && D.wk.target) text(h, '🏠 ' + D.wk.target, 10, C.soft);
+    w.addSpacer(4);
+    for (const a of D.weekActs.slice(0, 3)) checkRow(w, a.t, a.d, 12);
+  }
+
+  // Level Up 和營養挑戰（固定在最下面）
+  w.addSpacer();
+  hr(w); goalPair(w, D, 138, true);
+}
+
+/* ---------- 組合 ---------- */
+async function build() {
+  const w = new ListWidget();
+  const lock = family.startsWith('accessory');
+  if (!lock) { w.backgroundColor = C.bg; w.setPadding(12, 14, 12, 14); }
+  w.url = SITE_URL;
+  w.refreshAfterDate = new Date(Date.now() + 30 * 60e3);
+
+  let code = Keychain.contains(KEY) ? Keychain.get(KEY) : '';
+  if (!code && config.runsInApp) code = await askCode();
+  if (!code) { text(w, '先在 Scriptable 裡執行一次，輸入通關碼', 12, lock ? null : C.ink, true, 3); return w; }
+
+  let S;
+  try { S = await loadState(code); }
+  catch (e) { text(w, `${PAW} 連不上網站`, 13, lock ? null : C.ink, true); if (!lock) text(w, String(e.message || e), 10, C.soft, false, 3); return w; }
+  if (!S) { text(w, `${PAW} 還沒有紀錄，先打開網站一次`, 12, lock ? null : C.ink, true, 2); return w; }
+
+  const D = digest(S);
+  if (lock) lockWidget(w, D);
+  else if (family === 'small') await smallWidget(w, D);
+  else if (family === 'medium') await mediumWidget(w, D);
+  else await largeWidget(w, D);
+  return w;
+}
+
+if (config.runsInWidget) {
+  Script.setWidget(await build());
+} else {
+  // 在 Scriptable 裡按 ▶：先選要預覽哪一種大小
+  const a = new Alert(); a.title = '預覽哪一種大小？';
+  ['小', '中', '大'].forEach(x => a.addAction(x)); a.addCancelAction('取消');
+  const i = await a.present();
+  if (i >= 0) {
+    family = ['small', 'medium', 'large'][i];
+    const w = await build();
+    if (i === 0) await w.presentSmall(); else if (i === 1) await w.presentMedium(); else await w.presentLarge();
+  }
+}
+Script.complete();
