@@ -1235,8 +1235,9 @@ function refreshPresets(){
   if (VIEW) return;
   let n = 0;
   Object.keys(S.days || {}).forEach(k => {
-    if (k < tk()) return;
+    if (k < key(TODAY)) return;   /* 注意：這裡還不能用 tk()，它在後面才定義 */
     const r = S.days[k];
+    if (!r || !Array.isArray(r.tasks)) return;
     if (r.touched || r.tasks.some(t => t.d) || !r.tasks.every(t => t.a || OLD_DAILY.has(t.t))) return;   /* 動過（勾了、改了、自己加的）就不動 */
     const nt = preset(new Date(k + 'T00:00'));
     if (JSON.stringify(nt.map(t => t.t)) !== JSON.stringify(r.tasks.map(t => t.t))){ r.tasks = nt; n++; }
